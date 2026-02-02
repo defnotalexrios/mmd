@@ -1,0 +1,105 @@
+version: "2"
+output:
+  show-stats: true
+  sort-order:
+    - file
+    - linter
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/stone-payments)
+        - blank
+        - dot
+        - alias
+        - localmodule
+      no-inline-comments: true
+      no-prefix-comments: true
+    gofmt:
+      # Simplify code: gofmt with `-s` option.
+      simplify: true
+      # Apply the rewrite rules to the source before reformatting.
+      # https://pkg.go.dev/cmd/gofmt
+      # Default: []
+      rewrite-rules:
+        - pattern: 'interface{}'
+          replacement: 'any'
+        - pattern: 'a[b:len(a)]'
+          replacement: 'a[b:]'
+
+
+linters:
+  enable:
+    - canonicalheader
+    - durationcheck
+    - err113
+    - intrange
+    - mirror
+    - nilnesserr
+    - nilerr
+    - nonamedreturns
+    - reassign
+    - exptostd
+    - govet
+    - gocritic
+    - gosec
+
+  settings:
+    staticcheck:
+      # https://staticcheck.dev/docs/configuration/options/#http_status_code_whitelist
+      http-status-code-whitelist: []
+      # SAxxxx checks in https://staticcheck.dev/docs/configuration/options/#checks
+      # Run `GL_DEBUG=staticcheck golangci-lint run --enable=staticcheck` to see all available checks and enabled by config checks.
+      checks: ["all"]
+    nestif:
+      # Minimal complexity of if statements to report.
+      min-complexity: 4
+    usetesting:
+      # Enable/disable `os.TempDir()` detections.
+      os-temp-dir: true
+      # Enable/disable `context.Background()` detections.
+      # Disabled if Go < 1.24.
+      context-background: true
+      # Enable/disable `context.TODO()` detections.
+      # Disabled if Go < 1.24.
+      context-todo: true
+    sloglint:
+      # Enforce using key-value pairs only (overrides no-mixed-args, incompatible with attr-only).
+      # https://github.com/go-simpler/sloglint?tab=readme-ov-file#key-value-pairs-only
+      kv-only: true
+      # Enforce not using global loggers.
+      # https://github.com/go-simpler/sloglint?tab=readme-ov-file#no-global
+      no-global: "all"
+      # Enforce using methods that accept a context.
+      # https://github.com/go-simpler/sloglint?tab=readme-ov-file#context-only
+      context: "all"
+      # Enforce using static values for log messages.
+      # https://github.com/go-simpler/sloglint?tab=readme-ov-file#static-messages
+      static-msg: true
+      # Enforce message style.
+      # https://github.com/go-simpler/sloglint?tab=readme-ov-file#message-style
+      msg-style: lowercased
+      # Enforce key naming convention.
+      # https://github.com/go-simpler/sloglint?tab=readme-ov-file#key-naming-convention
+      key-naming-case: snake
+      # Enforce not using specific keys.
+      # https://github.com/go-simpler/sloglint?tab=readme-ov-file#forbidden-keys
+      forbidden-keys:
+        - time
+        - level
+        - msg
+        - source
+    godot:
+      scope: all
+      exclude:
+        # Exclude todo and fixme comments.
+        - "^fixme:"
+        - "^todo:"
+      # Check that each sentence starts with a capital letter.
+      capital: true

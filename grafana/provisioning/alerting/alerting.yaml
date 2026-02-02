@@ -1,0 +1,160 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: SLO Alerts
+    folder: Memed
+    interval: 1m
+    rules:
+      # High Latency P95 Alert
+      - uid: high-latency-p95
+        title: High Latency P95
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: histogram_quantile(0.95, sum(rate(http_server_request_duration_seconds_bucket{http_route!="/health/ready"}[1m])) by (le))
+              intervalMs: 15000
+              maxDataPoints: 100
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.5]
+                  operator:
+                    type: and
+                  reducer:
+                    type: last
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: P95 latency exceeds 500ms for 5 minutes
+          description: The 95th percentile request latency is above the SLO threshold of 500ms.
+
+      # High 204 Rate Alert (for testing)
+      - uid: high-error-rate
+        title: High 204 Rate
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: sum(rate(http_server_request_total{http_status_code="204"}[1m])) / sum(rate(http_server_request_total[1m]))
+              intervalMs: 15000
+              maxDataPoints: 100
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.001]
+                  operator:
+                    type: and
+                  reducer:
+                    type: last
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: High 204 No Content rate (> 0.1%) for 2 minutes
+          description: Many requests are returning 204 No Content (user not found). This alert is for testing purposes.
+
+      # Error Budget Burn Alert
+      - uid: error-budget-burn
+        title: Error Budget Burn
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: sum(rate(http_server_request_total{http_status_code="204"}[5m])) / sum(rate(http_server_request_total[5m]))
+              intervalMs: 15000
+              maxDataPoints: 100
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.05]
+                  operator:
+                    type: and
+                  reducer:
+                    type: last
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Error budget is being consumed rapidly
+          description: More than 5% of requests returning 204 No Content. This alert is for testing purposes.

@@ -1,0 +1,335 @@
+openapi: 3.1.0
+info:
+  title: Memed Segmentation API
+  version: "1.0.0"
+  description: |
+    High-performance user segmentation query API with cursor-based pagination.
+
+    ## Versioning
+
+    The API supports versioning via the Accept header:
+    - `Accept: application/vnd.memed.v1+json` - Explicit version 1
+    - `Accept: application/json` - Defaults to latest version
+    - `Accept: */*` - Defaults to latest version
+
+    ## Pagination
+
+    Results are paginated using cursor-based navigation for O(1) performance.
+    Pass the `next_cursor` value from the response as the `cursor` query parameter
+    to retrieve subsequent pages.
+
+    ## Rate Limiting
+
+    Requests are rate-limited per client IP. When exceeded, the API returns
+    HTTP 429 with a `Retry-After` header.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+paths:
+  /users/{user_id}/segmentations:
+    get:
+      summary: Get user segmentations
+      description: |
+        Retrieves paginated segmentations for a user, grouped by type.
+        Results are ordered by UUID v7 (time-ordered) for efficient cursor pagination.
+      operationId: getUserSegmentations
+      tags:
+        - Segmentations
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          description: The user ID to query segmentations for
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            example: 12345
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of results to return (default 100, max 2000)
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 2000
+            default: 100
+            example: 100
+        - name: cursor
+          in: query
+          required: false
+          description: Pagination cursor (UUID v7 from previous response's next_cursor)
+          schema:
+            type: string
+            format: uuid
+            example: "0192d4e0-7b8a-7000-8000-000000000001"
+      responses:
+        "200":
+          description: Successful response with segmentations
+          headers:
+            X-Request-ID:
+              description: Unique request identifier for tracing
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              description: Caching directive
+              schema:
+                type: string
+                example: "private, max-age=300"
+          content:
+            application/vnd.memed.v1+json:
+              schema:
+                $ref: "#/components/schemas/UserSegmentationsResponse"
+              example:
+                user_id: 12345
+                specialties:
+                  - id: "0192d4e0-7b8a-7000-8000-000000000001"
+                    name: "cardiology"
+                    data: {"specialty": "cardiology", "level": "expert"}
+                drugs:
+                  - id: "0192d4e0-7b8a-7000-8000-000000000002"
+                    name: "aspirin"
+                    data: {"drug": "aspirin", "dosage": "100mg"}
+                patients:
+                  - id: "0192d4e0-7b8a-7000-8000-000000000003"
+                    name: "patient_segment_a"
+                    data: {"segment": "high_risk"}
+                next_cursor: "0192d4e0-7b8a-7000-8000-000000000004"
+        "400":
+          description: Bad request (invalid parameters)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_user_id:
+                  summary: Invalid user ID
+                  value:
+                    code: "INVALID_USER_ID"
+                    message: "user_id must be a positive integer"
+                invalid_limit:
+                  summary: Invalid limit
+                  value:
+                    code: "INVALID_LIMIT"
+                    message: "limit must not exceed 2000"
+                invalid_cursor:
+                  summary: Invalid cursor
+                  value:
+                    code: "INVALID_CURSOR"
+                    message: "cursor must be a valid UUID"
+        "406":
+          description: Unsupported API version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: "UNSUPPORTED_API_VERSION"
+                message: "API version v99 is not supported. Supported versions: v1 to v1"
+        "429":
+          description: Rate limit exceeded
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+                example: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: "RATE_LIMITED"
+                message: "Too many requests. Please retry after 1 second."
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: "DATABASE_ERROR"
+                message: "failed to retrieve segmentations"
+        "503":
+          description: Service unavailable (circuit breaker open)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: "SERVICE_UNAVAILABLE"
+                message: "database temporarily unavailable"
+        "504":
+          description: Request timeout
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: "TIMEOUT"
+                message: "request timed out"
+
+  /health:
+    get:
+      summary: Legacy health check
+      description: Returns "ok" if the service can connect to the database
+      operationId: healthLegacy
+      tags:
+        - Health
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "ok"
+        "503":
+          description: Service is unhealthy
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "unhealthy"
+
+  /health/live:
+    get:
+      summary: Liveness probe
+      description: Returns 200 if the process is running (Kubernetes liveness probe)
+      operationId: healthLive
+      tags:
+        - Health
+      responses:
+        "200":
+          description: Process is alive
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "ok"
+
+  /health/ready:
+    get:
+      summary: Readiness probe
+      description: |
+        Returns 200 only if the database is accessible and circuit breaker is closed.
+        Use this for Kubernetes readiness probes to control traffic routing.
+      operationId: healthReady
+      tags:
+        - Health
+      responses:
+        "200":
+          description: Service is ready to accept traffic
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: "healthy"
+        "503":
+          description: Service is not ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              examples:
+                circuit_open:
+                  summary: Circuit breaker open
+                  value:
+                    status: "unhealthy"
+                    message: "service temporarily unavailable"
+                db_error:
+                  summary: Database connectivity issue
+                  value:
+                    status: "unhealthy"
+                    message: "database connectivity check failed"
+
+components:
+  schemas:
+    UserSegmentationsResponse:
+      type: object
+      required:
+        - user_id
+      properties:
+        user_id:
+          type: integer
+          format: int32
+          description: The user ID for which segmentations were queried
+        specialties:
+          type: array
+          description: Medical specialty segmentations
+          items:
+            $ref: "#/components/schemas/SegmentationItem"
+        drugs:
+          type: array
+          description: Drug/medication segmentations
+          items:
+            $ref: "#/components/schemas/SegmentationItem"
+        patients:
+          type: array
+          description: Patient-related segmentations
+          items:
+            $ref: "#/components/schemas/SegmentationItem"
+        next_cursor:
+          type: string
+          format: uuid
+          description: Cursor for the next page (omitted if no more results)
+
+    SegmentationItem:
+      type: object
+      required:
+        - id
+        - name
+        - data
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: UUID v7 identifier (time-ordered for efficient pagination)
+        name:
+          type: string
+          description: Display name of the segmentation
+        data:
+          type: object
+          description: Arbitrary JSON payload associated with this segmentation
+          additionalProperties: true
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code
+          example: "INVALID_USER_ID"
+        message:
+          type: string
+          description: Human-readable error description
+          example: "user_id must be a positive integer"
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: ["healthy", "unhealthy"]
+          description: Health status
+        message:
+          type: string
+          description: Additional details (present when unhealthy)
+
+  securitySchemes: {}
+
+tags:
+  - name: Segmentations
+    description: User segmentation queries
+  - name: Health
+    description: Health check endpoints for load balancers and orchestrators

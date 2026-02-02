@@ -1,0 +1,156 @@
+# PostgreSQL Development Configuration
+#
+# Optimized for local development on 4-8GB RAM systems.
+# For production tuning guidance, see docs/adr/013-postgresql-production-tuning.md
+#
+# Usage:
+#   docker compose up -d
+#   mise run migrate
+#   mise run import
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: memed-postgres
+    environment:
+      POSTGRES_USER: memed
+      POSTGRES_PASSWORD: memed
+      POSTGRES_DB: memed
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    # Shared memory for VACUUM operations (default 64MB is too small)
+    shm_size: 512mb
+
+    command:
+      - "postgres"
+      # Memory (conservative for dev machines)
+      - "-c"
+      - "shared_buffers=512MB"
+      - "-c"
+      - "effective_cache_size=3GB"
+      - "-c"
+      - "work_mem=16MB"
+      - "-c"
+      - "maintenance_work_mem=256MB"
+      # SSD optimizations
+      - "-c"
+      - "random_page_cost=1.1"
+      - "-c"
+      - "effective_io_concurrency=200"
+      # WAL tuning
+      - "-c"
+      - "wal_buffers=16MB"
+      - "-c"
+      - "checkpoint_completion_target=0.9"
+      - "-c"
+      - "max_wal_size=2GB"
+      # Disable JIT for simple OLTP queries
+      - "-c"
+      - "jit=off"
+      # Aggressive autovacuum for dev/testing
+      - "-c"
+      - "autovacuum_vacuum_scale_factor=0.02"
+      - "-c"
+      - "autovacuum_analyze_scale_factor=0.01"
+      - "-c"
+      - "autovacuum_vacuum_cost_delay=0"
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U memed -d memed"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # LGTM Observability Stack (Loki, Grafana, Tempo, Mimir)
+  # https://github.com/grafana/docker-otel-lgtm
+  # Provides: OpenTelemetry Collector, Grafana, Loki, Tempo, Mimir
+  lgtm:
+    image: grafana/otel-lgtm:latest
+    container_name: memed-lgtm
+    ports:
+      - "3001:3000"   # Grafana (mapped to 3001 to avoid conflicts)
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+    environment:
+      # Enable all features
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+      - GF_AUTH_DISABLE_LOGIN_FORM=true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - lgtm_data:/data
+      - ./grafana/dashboards/memed-overview.json:/otel-lgtm/memed-overview.json:ro
+      - ./grafana/dashboards/k6-dashboard.json:/otel-lgtm/k6-dashboard.json:ro
+      - ./grafana/provisioning/dashboards/grafana-dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/grafana-dashboards.yaml:ro
+      - ./grafana/provisioning/datasources/datasources.yaml:/otel-lgtm/grafana/conf/provisioning/datasources/influxdb.yaml:ro
+      - ./grafana/provisioning/alerting:/otel-lgtm/grafana/conf/provisioning/alerting:ro
+      - ./grafana/otelcol-config.yaml:/otel-lgtm/otelcol-config.yaml:ro
+
+  # Flipt - Feature Flag Management
+  # https://www.flipt.io/
+  # Provides: Feature flag evaluation, gradual rollouts, A/B testing
+  flipt:
+    image: flipt/flipt:v2
+    container_name: memed-flipt
+    ports:
+      - "8081:8080"   # Flipt UI and API
+    environment:
+      - FLIPT_LOG_LEVEL=info
+      - FLIPT_STORAGE_TYPE=local
+      - FLIPT_STORAGE_LOCAL_PATH=/var/opt/flipt
+      - FLIPT_META_TELEMETRY_ENABLED=false
+    volumes:
+      - flipt_data:/var/opt/flipt
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/api/v1/meta/config"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Redis - Cache Layer
+  # Used with Flipt feature flag "enable-redis-cache"
+  redis:
+    image: redis:7-alpine
+    container_name: memed-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # InfluxDB - Time Series Database for k6 Metrics
+  # Used for live k6 metrics streaming to Grafana dashboards
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: memed-influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=adminpassword
+      - DOCKER_INFLUXDB_INIT_ORG=memed
+      - DOCKER_INFLUXDB_INIT_BUCKET=k6
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=memed-dev-token
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  lgtm_data:
+  flipt_data:
+  redis_data:
+  influxdb_data:

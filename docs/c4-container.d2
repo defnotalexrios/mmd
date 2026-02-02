@@ -1,0 +1,111 @@
+# C4 Level 2: Container Diagram
+# Zooms into the system showing applications, databases, and their interactions
+
+direction: down
+
+classes: {
+  person: {
+    shape: person
+    style.fill: "#08427B"
+    style.font-color: white
+  }
+  container: {
+    style.fill: "#438DD5"
+    style.font-color: white
+    style.stroke: "#2E6295"
+  }
+  database: {
+    shape: cylinder
+    style.fill: "#438DD5"
+    style.font-color: white
+    style.stroke: "#2E6295"
+  }
+  external: {
+    style.fill: "#999999"
+    style.font-color: white
+  }
+  boundary: {
+    style.fill: transparent
+    style.stroke: "#1168BD"
+    style.stroke-dash: 5
+  }
+}
+
+# Actors
+medico: Médico { class: person }
+admin: Administrador { class: person }
+
+# System Boundary - core business components + data stores
+segmentation: Sistema de Segmentação de Usuários {
+  class: boundary
+
+  # Application Containers (core business logic)
+  api: API Server (Go/HTTP) {
+    class: container
+    tooltip: "Servidor REST com paginação, rate limiting, circuit breaker"
+  }
+
+  importer: CSV Importer (Go/CLI) {
+    class: container
+    tooltip: "Importador em lote com COPY protocol"
+  }
+
+  generator: Data Generator (Go/CLI) {
+    class: container
+    tooltip: "Gera dados de teste em massa"
+  }
+
+  # Data Stores (part of the system)
+  postgres: PostgreSQL (Database) {
+    class: database
+    tooltip: "Armazena segmentações com UUID v7"
+  }
+
+  redis: Redis (Cache) {
+    class: database
+    tooltip: "Cache de feature flags e dados"
+  }
+}
+
+# External Systems (infrastructure/support)
+flipt: Flipt (Feature Flags) {
+  class: external
+  tooltip: "Gerenciamento de feature flags"
+}
+
+otel: OpenTelemetry Collector {
+  class: external
+  tooltip: "Coleta de traces, métricas e logs"
+}
+
+prometheus: Prometheus (Metrics) {
+  class: external
+  tooltip: "Métricas da aplicação"
+}
+
+grafana: Grafana (Dashboards) {
+  class: external
+  tooltip: "Visualização de métricas e alertas"
+}
+
+# External Connections
+medico -> segmentation.api: Consulta segmentações (HTTPS/JSON)
+admin -> segmentation.api: Health checks (HTTP)
+admin -> segmentation.importer: Executa importações (CLI/Docker)
+admin -> segmentation.generator: Gera dados de teste (CLI)
+
+# Internal Connections (within system boundary)
+segmentation.api -> segmentation.postgres: Consulta segmentações (SQL/pgwire)
+segmentation.api -> segmentation.redis: Cache de flags (Redis Protocol)
+segmentation.importer -> segmentation.postgres: Importa CSV (COPY Protocol)
+
+# External System Connections
+segmentation.api -> flipt: Verifica features (gRPC/HTTP)
+segmentation.api -> otel: Emite telemetria (OTLP/HTTP)
+
+flipt -> segmentation.redis: Cache de configurações
+
+# Observability Flow
+otel -> prometheus: Exporta métricas
+prometheus -> grafana: Visualiza dados
+otel -> grafana: Traces e logs

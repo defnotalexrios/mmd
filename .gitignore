@@ -1,0 +1,31 @@
+# Binaries
+bin/
+*.exe
+/api
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+
+# Environment
+.env
+.env.local
+
+# Build
+tmp/
+build/
+
+# Large test data files
+.testdata/*.csv
+
+# Test binaries and coverage
+*.test
+coverage.out
+coverage.html
+
+# K6 reports
+reports/

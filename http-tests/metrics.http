@@ -1,0 +1,23 @@
+# Observability Endpoints
+@baseUrl = http://localhost:8080
+
+### pprof Index (if SERVER_PROFILING_ENABLED=true)
+GET {{baseUrl}}/debug/pprof/
+
+### pprof Heap Profile
+GET {{baseUrl}}/debug/pprof/heap
+
+### pprof CPU Profile (runs for 5s)
+GET {{baseUrl}}/debug/pprof/profile?seconds=5
+
+### pprof Goroutine Profile
+GET {{baseUrl}}/debug/pprof/goroutine
+
+### pprof Block Profile
+GET {{baseUrl}}/debug/pprof/block
+
+### pprof Mutex Profile
+GET {{baseUrl}}/debug/pprof/mutex
+
+### pprof Trace (runs for 5s)
+GET {{baseUrl}}/debug/pprof/trace?seconds=5

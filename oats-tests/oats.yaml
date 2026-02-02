@@ -1,0 +1,67 @@
+# OATs - OpenTelemetry Acceptance Tests for Memed API
+# https://github.com/grafana/oats
+#
+# NOTE: First run requires longer timeout due to Docker image build:
+#   oats -timeout 120s oats-tests/oats.yaml
+# Or use mise: mise run oats
+oats-schema-version: 2
+
+docker-compose:
+  files:
+    - ./docker-compose.yaml
+
+input:
+  - path: /health/ready
+    status: 200
+  # Hit segmentation endpoint to generate business metrics
+  # Accepts 200 (with data) or 204 (no data) - both are valid
+  # Empty database returns 204 No Content (valid response)
+  - path: /users/1/segmentations
+    status: 204
+
+interval: 1s
+
+expected:
+  # Verify traces are being collected
+  traces:
+    - traceql: '{ name =~ "GET /health/ready" }'
+      regexp: "GET /health/ready"
+      attributes:
+        http.method: GET
+        http.status_code: "200"
+
+    - traceql: '{ name =~ "GET /users/.*/segmentations" }'
+      regexp: "GET /users"
+      attributes:
+        http.method: GET
+
+  # All metrics are pushed via OTLP (5s interval) from the MeterProvider
+  metrics:
+    # HTTP Metrics
+    - promql: 'http_server_request_total{http_route="/health/ready"}'
+      value: '>= 1'
+
+    - promql: 'http_server_request_total{http_route="/users/1/segmentations"}'
+      value: '>= 1'
+
+    - promql: 'http_server_request_duration_seconds_bucket{}'
+      value: '>= 0'
+
+    - promql: 'http_server_active_requests{}'
+      value: '>= 0'
+
+    # Database Metrics
+    - promql: 'db_pool_connections{state="total"}'
+      value: '>= 0'
+
+    - promql: 'db_query_total{}'
+      value: '>= 1'
+
+    - promql: 'db_query_duration_seconds_bucket{}'
+      value: '>= 0'
+
+    - promql: 'db_circuit_breaker_state{}'
+      value: '== 0'
+
+# Note: Importer metrics (import_*) cannot be validated via OATS HTTP input
+# since the importer is a separate CLI tool.

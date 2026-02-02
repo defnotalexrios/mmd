@@ -1,0 +1,23 @@
+# Flipt v2 Configuration
+# Simple configuration with local storage
+
+version: "2.0"
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  grpc_port: 9000
+
+storage:
+  type: local
+  local:
+    path: /var/opt/flipt
+
+# Feature flags defined inline
+# Add new flags here as needed. Each flag should have a corresponding constant
+# in internal/app/api/flipt/client.go for type-safe access.
+flags:
+  - key: enable-redis-cache
+    name: Enable Redis Cache
+    description: Enables Redis caching for segmentation queries (per-user rollout)
+    enabled: false

@@ -1,0 +1,38 @@
+# API Endpoint Tests
+@baseUrl = http://localhost:8080
+
+### Get User Segmentations - Default Version
+GET {{baseUrl}}/users/1/segmentations
+
+### Get User Segmentations - Explicit V1 (Vendor Media Type)
+GET {{baseUrl}}/users/1/segmentations
+Accept: application/vnd.memed.v1+json
+
+### Get User Segmentations - With Pagination (limit)
+GET {{baseUrl}}/users/1/segmentations?limit=10
+Accept: application/vnd.memed.v1+json
+
+### Get User Segmentations - With Cursor (use next_cursor from previous response)
+# @prompt cursor Paste the next_cursor value from a previous response
+GET {{baseUrl}}/users/1/segmentations?limit=10&cursor={{cursor}}
+Accept: application/vnd.memed.v1+json
+
+### Get User Segmentations - Unsupported Version (Should return 406)
+GET {{baseUrl}}/users/1/segmentations
+Accept: application/vnd.memed.v99+json
+
+### Get User Segmentations - Invalid User ID (Should return 400)
+GET {{baseUrl}}/users/invalid/segmentations
+Accept: application/vnd.memed.v1+json
+
+### Get User Segmentations - Negative User ID (Should return 400)
+GET {{baseUrl}}/users/-1/segmentations
+Accept: application/vnd.memed.v1+json
+
+### Get User Segmentations - Limit Too High (Should return 400)
+GET {{baseUrl}}/users/1/segmentations?limit=9999
+Accept: application/vnd.memed.v1+json
+
+### Get User Segmentations - Invalid Cursor (Should return 400)
+GET {{baseUrl}}/users/1/segmentations?cursor=invalid-uuid
+Accept: application/vnd.memed.v1+json

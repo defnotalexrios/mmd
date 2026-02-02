@@ -1,0 +1,59 @@
+# Flipt Feature Flags Configuration
+# This file defines feature flags for the Memed API
+# 
+# Usage:
+#   1. Mount this file to /etc/flipt/features.yaml in the container
+#   2. Set FLIPT_STORAGE_TYPE=local and FLIPT_STORAGE_LOCAL_PATH=/etc/flipt
+#   3. Flipt will load these flags on startup
+
+version: "1.0"
+namespace: default
+flags:
+  # Enable Redis cache for segmentation queries
+  - key: enable-redis-cache
+    name: Enable Redis Cache
+    description: Enables Redis caching for user segmentation queries
+    enabled: false
+    type: BOOLEAN_FLAG_TYPE
+    
+  # Enable write-through cache on import
+  - key: enable-cache-write-through
+    name: Enable Cache Write-Through
+    description: Enables writing to cache during CSV import
+    enabled: false
+    type: BOOLEAN_FLAG_TYPE
+
+  # Percentage-based rollout flag (for gradual activation)
+  - key: enable-redis-cache-rollout
+    name: Enable Redis Cache Rollout
+    description: Gradual rollout of Redis cache feature
+    enabled: false
+    type: BOOLEAN_FLAG_TYPE
+    variants:
+      - key: "on"
+        name: "On"
+      - key: "off"
+        name: "Off"
+    rules:
+      - segment: internal-users
+        distributions:
+          - variant: "on"
+            rollout: 100
+      - segment: all-users
+        distributions:
+          - variant: "on"
+            rollout: 10  # Start with 10% rollout
+
+segments:
+  - key: internal-users
+    name: Internal Users
+    description: Internal team members
+    constraints:
+      - type: STRING_COMPARISON_TYPE
+        property: user_type
+        operator: eq
+        value: internal
+
+  - key: all-users
+    name: All Users
+    description: All application users

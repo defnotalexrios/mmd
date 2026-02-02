@@ -1,0 +1,11 @@
+# Health Check Endpoints
+@baseUrl = http://localhost:8080
+
+### Legacy Health Check
+GET {{baseUrl}}/health
+
+### Kubernetes Liveness Probe
+GET {{baseUrl}}/health/live
+
+### Kubernetes Readiness Probe (checks database connectivity)
+GET {{baseUrl}}/health/ready

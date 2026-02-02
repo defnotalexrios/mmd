@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: memed
+      POSTGRES_PASSWORD: memed
+      POSTGRES_DB: memed
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U memed -d memed"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: oats-tests/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://memed:memed@postgres:5432/memed?sslmode=disable
+      SERVER_PORT: 8080
+      SERVER_HOST: 0.0.0.0
+      OTEL_ENABLED: "true"
+      OTEL_SERVICE_NAME: memed-api
+      OTEL_SERVICE_VERSION: "1.0.0"
+      OTEL_EXPORTER_OTLP_ENDPOINT: lgtm:4318
+    ports:
+      - "8080:8080"

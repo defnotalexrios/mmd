@@ -1,0 +1,581 @@
+[tools]
+go = "1.25.6"
+k6 = "latest"
+
+"go:github.com/jackc/tern/v2" = "2.3.5"
+"go:go.k6.io/xk6/cmd/xk6" = "latest"
+"go:github.com/grafana/oats" = "0.6.0"
+"go:oss.terrastruct.com/d2" = "latest"
+"github:sqlc-dev/sqlc" = "1.30"
+
+[env]
+DATABASE_URL = "postgres://memed:memed@localhost:5432/memed?sslmode=disable"
+CSV_PATH = ".testdata/segmentations.csv"
+K6_REPORTS_DIR = "reports/k6"
+
+# InfluxDB 2.x configuration for k6 xk6-output-influxdb extension
+K6_INFLUXDB_ADDR = "http://localhost:8086"
+K6_INFLUXDB_ORGANIZATION = "memed"
+K6_INFLUXDB_BUCKET = "k6"
+K6_INFLUXDB_TOKEN = "memed-dev-token"
+K6_INFLUXDB_INSECURE = "true"
+# Custom k6 binary with InfluxDB 2.x extension (built via mise run k6:build)
+K6_BIN = "./bin/k6"
+
+[tasks."docker:up"]
+description = "Initialize environment"
+run = "docker compose up -d --remove-orphans && sleep 3 && mise run migrate"
+
+[tasks."docker:down"]
+description = "Stop all services"
+run = "docker compose down --remove-orphans"
+
+[tasks."docker:reset"]
+description = "Reset env"
+run = "docker compose down -v --remove-orphans && mise run docker:up"
+
+## Database-related tasks
+[tasks.migrate]
+description = "Run database migrations"
+run = "tern migrate -m internal/gateways/pg/migrations --conn-string $DATABASE_URL"
+
+[tasks."migrate:status"]
+description = "Show migration status"
+run = "tern status -m internal/gateways/pg/migrations --conn-string $DATABASE_URL"
+
+[tasks."migrate:new"]
+description = "Create a new migration file"
+run = "tern new -m internal/gateways/pg/migrations $1"
+
+### Go-related tasks
+[tasks.run]
+description = "Start the API"
+run = "go run cmd/api/main.go"
+
+[tasks.test]
+description = "Run tests with race detector"
+run = "go test -race -timeout=60s ./..."
+
+[tasks.gen]
+description = "Generate sqlc code"
+run = "sqlc generate"
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "golangci-lint run ./..."
+
+[tasks.build]
+description = "Build applications"
+run = "go build -o bin/api cmd/api/main.go && go build -o bin/importer cmd/importer/main.go"
+
+[tasks.coverage]
+description = "Run tests with coverage report (production code only)"
+run = """
+COVPKG=$(go list ./internal/gateways/pg/... | grep -v pgtest | tr '\\n' ',')
+go test -coverpkg=$COVPKG -coverprofile=coverage.out ./internal/gateways/pg/...
+go tool cover -func=coverage.out
+"""
+
+[tasks."coverage:html"]
+description = "Generate HTML coverage report"
+run = """
+COVPKG=$(go list ./internal/gateways/pg/... | grep -v pgtest | tr '\\n' ',')
+go test -coverpkg=$COVPKG -coverprofile=coverage.out ./internal/gateways/pg/...
+go tool cover -html=coverage.out -o coverage.html
+echo 'Coverage report: coverage.html'
+"""
+
+## Utility/helper tasks
+[tasks.import]
+description = "Import CSV to database"
+run = "go run cmd/importer/main.go"
+
+## K6 Build (with InfluxDB 2.x extension)
+[tasks."k6:build"]
+description = "Build k6 with InfluxDB 2.x extension"
+run = '''
+echo "Building k6 with xk6-output-influxdb extension..."
+xk6 build --with github.com/grafana/xk6-output-influxdb --output bin/k6
+echo "Done: bin/k6"
+'''
+
+## K6 Individual Tests
+[tasks."k6:load"]
+description = "Run k6 load test (smoke + load + stress)"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Load Test ==="
+echo "API: ${API_URL:-http://localhost:8080}"
+echo "Seed: ${SEED_SIZE:-manual}"
+echo "=================="
+$K6_BIN run --out xk6-influxdb k6/k6-load-test.js
+'''
+
+[tasks."k6:cache"]
+description = "Run k6 cache performance demo"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Cache Demo ==="
+echo "API: ${API_URL:-http://localhost:8080}"
+echo "=================="
+$K6_BIN run --out xk6-influxdb k6/cache-demo.js
+'''
+
+[tasks."k6:feature-flag"]
+description = "Run k6 feature flag demo"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Feature Flag Demo ==="
+echo "API: ${API_URL:-http://localhost:8080}"
+echo "Flipt: ${FLIPT_URL:-http://localhost:8081}"
+echo "========================="
+$K6_BIN run --out xk6-influxdb k6/feature-flag-demo.js
+'''
+
+[tasks."k6:deep-pagination"]
+description = "Run deep pagination stress test"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Deep Pagination Test ==="
+echo "API: ${API_URL:-http://localhost:8080}"
+echo "============================"
+$K6_BIN run --out xk6-influxdb k6/deep-pagination-test.js
+'''
+
+[tasks."k6:resilience"]
+description = "Run resilience test (circuit breaker + rate limiter)"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Resilience Test ==="
+echo "API: ${API_URL:-http://localhost:8080}"
+echo "======================="
+$K6_BIN run --out xk6-influxdb k6/resilience-test.js
+'''
+
+[tasks."k6:alerts"]
+description = "Run alert trigger test"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Alert Trigger Test ==="
+echo "API: ${API_URL:-http://localhost:8080}"
+echo "Error Rate: ${ERROR_RATE:-0.3}"
+echo "Duration: ${TARGET_DURATION:-5m}"
+echo "=========================="
+$K6_BIN run --out xk6-influxdb k6/k6-alert-trigger.js
+'''
+
+[tasks."k6:throughput"]
+description = "Run throughput benchmark (no sleep, max req/s)"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Throughput Benchmark ==="
+echo "API: ${API_URL:-http://localhost:8080}"
+echo "VUs: ${VUS:-100}"
+echo "Duration: ${DURATION:-30s}"
+echo "Max User ID: ${MAX_USER_ID:-50000}"
+echo "============================"
+$K6_BIN run --out xk6-influxdb k6/throughput-test.js
+'''
+
+[tasks."k6:all"]
+description = "Run all k6 tests"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== K6 Complete Test Suite ==="
+$K6_BIN run --out xk6-influxdb k6/k6-load-test.js && echo "✓ Load test" || echo "✗ Load test failed"
+$K6_BIN run --out xk6-influxdb k6/cache-demo.js && echo "✓ Cache demo" || echo "✗ Cache demo failed"
+$K6_BIN run --out xk6-influxdb k6/feature-flag-demo.js && echo "✓ Feature flag demo" || echo "✗ Feature flag demo failed"
+$K6_BIN run --out xk6-influxdb k6/deep-pagination-test.js && echo "✓ Deep pagination" || echo "✗ Deep pagination failed"
+$K6_BIN run --out xk6-influxdb k6/resilience-test.js && echo "✓ Resilience" || echo "✗ Resilience failed"
+echo "=============================="
+'''
+
+## K6 Verification Workflows
+[tasks."k6:verify:1m"]
+description = "Full verification with seed:1m + HTML reports"
+depends = ["seed:1m"]
+run = '''
+export SEED_SIZE=1m
+export MAX_USER_ID=1000000
+mkdir -p $K6_REPORTS_DIR/1m
+echo "=== K6 VERIFICATION (1M) ==="
+$K6_BIN run --out xk6-influxdb k6/k6-load-test.js; LOAD=$?
+$K6_BIN run --out xk6-influxdb k6/cache-demo.js; CACHE=$?
+$K6_BIN run --out xk6-influxdb k6/feature-flag-demo.js; FF=$?
+$K6_BIN run --out xk6-influxdb k6/deep-pagination-test.js; DEEP=$?
+$K6_BIN run --out xk6-influxdb k6/resilience-test.js; RES=$?
+echo "=== RESULTS ==="
+echo "Load Test:       $([ $LOAD -eq 0 ] && echo PASS || echo FAIL)"
+echo "Cache Demo:      $([ $CACHE -eq 0 ] && echo PASS || echo FAIL)"
+echo "Feature Flag:    $([ $FF -eq 0 ] && echo PASS || echo FAIL)"
+echo "Deep Pagination: $([ $DEEP -eq 0 ] && echo PASS || echo FAIL)"
+echo "Resilience:      $([ $RES -eq 0 ] && echo PASS || echo FAIL)"
+echo "Reports: $K6_REPORTS_DIR/1m/"
+[ $LOAD -eq 0 ] && [ $CACHE -eq 0 ] && [ $FF -eq 0 ] && [ $DEEP -eq 0 ] && [ $RES -eq 0 ]
+'''
+
+[tasks."k6:verify:10m"]
+description = "Full verification with seed:10m + HTML reports"
+depends = ["seed:10m"]
+run = '''
+export SEED_SIZE=10m
+export MAX_USER_ID=10000000
+mkdir -p $K6_REPORTS_DIR/10m
+echo "=== K6 VERIFICATION (10M) ==="
+$K6_BIN run --out xk6-influxdb k6/k6-load-test.js; LOAD=$?
+$K6_BIN run --out xk6-influxdb k6/cache-demo.js; CACHE=$?
+$K6_BIN run --out xk6-influxdb k6/feature-flag-demo.js; FF=$?
+$K6_BIN run --out xk6-influxdb k6/deep-pagination-test.js; DEEP=$?
+$K6_BIN run --out xk6-influxdb k6/resilience-test.js; RES=$?
+echo "=== RESULTS ==="
+echo "Load Test:       $([ $LOAD -eq 0 ] && echo PASS || echo FAIL)"
+echo "Cache Demo:      $([ $CACHE -eq 0 ] && echo PASS || echo FAIL)"
+echo "Feature Flag:    $([ $FF -eq 0 ] && echo PASS || echo FAIL)"
+echo "Deep Pagination: $([ $DEEP -eq 0 ] && echo PASS || echo FAIL)"
+echo "Resilience:      $([ $RES -eq 0 ] && echo PASS || echo FAIL)"
+echo "Reports: $K6_REPORTS_DIR/10m/"
+[ $LOAD -eq 0 ] && [ $CACHE -eq 0 ] && [ $FF -eq 0 ] && [ $DEEP -eq 0 ] && [ $RES -eq 0 ]
+'''
+
+[tasks."k6:verify:all"]
+description = "Run both 1M and 10M verification suites"
+run = '''
+echo "=== FULL VERIFICATION ==="
+mise run k6:verify:1m; R1=$?
+mise run k6:verify:10m; R10=$?
+echo "=== FINAL ==="
+echo "1M: $([ $R1 -eq 0 ] && echo PASS || echo FAIL)"
+echo "10M: $([ $R10 -eq 0 ] && echo PASS || echo FAIL)"
+[ $R1 -eq 0 ] && [ $R10 -eq 0 ]
+'''
+
+## K6 Report Utilities
+[tasks."k6:report:clean"]
+description = "Clean k6 reports directory"
+run = "rm -rf $K6_REPORTS_DIR && echo 'Reports cleaned'"
+
+[tasks."k6:report:open"]
+description = "Open latest k6 report in browser"
+run = '''
+LATEST=$(find $K6_REPORTS_DIR -name "*.html" -type f 2>/dev/null | head -1)
+[ -n "$LATEST" ] && (xdg-open "$LATEST" 2>/dev/null || open "$LATEST") || echo "No reports found"
+'''
+
+## Legacy alias
+[tasks.k6]
+description = "Run k6 load test (alias for k6:load)"
+run = "mise run k6:load"
+
+## Observability Acceptance Tests (OATS)
+# https://github.com/grafana/oats
+# NOTE: OATS requires port 8080. It will conflict with local dev API.
+[tasks.oats]
+description = "Run OATS (stops local API to free port 8080)"
+run = '''
+echo "=== OATS - OpenTelemetry Acceptance Tests ==="
+echo "NOTE: This will stop any local API using port 8080"
+echo "==============================================="
+
+# Stop local API if running to free port 8080
+if lsof -i :8080 >/dev/null 2>&1; then
+  echo "Stopping process on port 8080..."
+  pkill -f "go run cmd/api" 2>/dev/null || true
+  pkill -f "memed-api" 2>/dev/null || true
+  sleep 2
+fi
+
+# Ensure port is free
+if lsof -i :8080 >/dev/null 2>&1; then
+  echo "ERROR: Port 8080 is still in use. Please stop the process manually."
+  exit 1
+fi
+
+echo "Port 8080 is free, starting OATS..."
+
+# First run needs longer timeout for Docker image build
+if [ ! -f oats-tests/build/.oats-built ]; then
+  echo "First run - building Docker image (this may take 60-90s)..."
+  mkdir -p oats-tests/build
+  oats -timeout 180s oats-tests/oats.yaml && touch oats-tests/build/.oats-built
+else
+  echo "Using cached Docker image..."
+  oats -timeout 120s oats-tests/oats.yaml
+fi
+'''
+
+[tasks."oats:clean"]
+description = "Clean OATS build cache"
+run = '''
+rm -rf oats-tests/build/
+docker compose -f oats-tests/docker-compose.yaml down --remove-orphans 2>/dev/null || true
+echo "OATS build cache cleaned"
+'''
+
+[tasks."oats:quick"]
+description = "Run OATS with cached image (requires port 8080 free)"
+run = "oats -timeout 120s oats-tests/oats.yaml"
+
+## Diagram rendering tasks
+[tasks.d2]
+description = "Render all D2 diagrams to SVG (using ELK layout)"
+run = """
+d2 --layout elk docs/c4-context.d2 docs/c4-context.svg
+d2 --layout elk docs/c4-container.d2 docs/c4-container.svg
+echo "Diagrams rendered to docs/*.svg"
+"""
+
+## Seed tasks
+[tasks."seed:1m"]
+description = "Reset env and seed with 1M rows"
+depends = ["docker:reset"]
+run = """
+CSV_PATH=.testdata/segmentations.csv mise run import
+"""
+
+[tasks."seed:10m"]
+description = "Reset database and seed with 10M rows"
+depends = ["docker:reset"]
+run = """
+CSV_PATH=.testdata/segmentations_10m.csv mise run import
+"""
+
+## General Tasks
+[tasks.clean]
+description = "Remove build artifacts and test binaries"
+run = "rm -rf build/ oats-tests/build/ *.test coverage.out coverage.html bin/*"
+
+### Open graphana in default browser (Linux)
+[tasks.grafana]
+description = "Open Grafana dashboard in browser"
+run = "xdg-open http://localhost:3001/d/memed-overview/memed-overview || open http://localhost:3001/d/memed-overview/memed-overview"
+
+[tasks."grafana:k6"]
+description = "Open k6 dashboard in browser"
+run = "xdg-open http://localhost:3001/d/k6-dashboard/k6-load-testing || open http://localhost:3001/d/k6-dashboard/k6-load-testing"
+
+[tasks."k6:load:local"]
+description = "Run k6 load test (no InfluxDB)"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Load Test (Local - No InfluxDB) ==="
+k6 run k6/k6-load-test.js
+'''
+
+[tasks."k6:quick"]
+description = "Quick smoke test (1 VU, 10s)"
+run = '''
+mkdir -p $K6_REPORTS_DIR/${SEED_SIZE:-manual}
+echo "=== Quick Smoke Test ==="
+k6 run --vus 1 --duration 10s k6/k6-load-test.js
+'''
+## =============================================================================
+## SIMPLIFIED TEST WORKFLOWS (Single Command)
+## =============================================================================
+
+[tasks."verify:all"]
+description = "Run all tests (unit + smoke + OATS) - full verification"
+run = '''
+echo "╔════════════════════════════════════════════════════════╗"
+echo "║           FULL TEST SUITE                            ║"
+echo "╠════════════════════════════════════════════════════════╣"
+echo "║  This will run:                                        ║"
+echo "║  1. Go unit tests                                       ║"
+echo "║  2. k6 smoke test                                       ║"
+echo "║  3. OATS observability tests                            ║"
+echo "╚════════════════════════════════════════════════════════╝"
+echo ""
+
+# Check if services are running
+if ! docker compose ps | grep -q "memed-postgres"; then
+  echo "❌ Docker services not running. Start with: mise run docker:up"
+  exit 1
+fi
+
+# 1. Unit tests
+echo "▶ Step 1/3: Running Go unit tests..."
+go test -race -timeout=60s ./...
+if [ $? -ne 0 ]; then
+  echo "❌ Unit tests failed"
+  exit 1
+fi
+echo "✓ Unit tests passed"
+echo ""
+
+# 2. Quick smoke test
+echo "▶ Step 2/3: Running k6 smoke test..."
+mise run k6:quick
+if [ $? -ne 0 ]; then
+  echo "❌ Smoke test failed"
+  exit 1
+fi
+echo "✓ Smoke test passed"
+echo ""
+
+# 3. OATS
+echo "▶ Step 3/3: Running OATS (this will stop/start local API)..."
+mise run test:oats
+if [ $? -ne 0 ]; then
+  echo "❌ OATS failed"
+  exit 1
+fi
+echo "✓ OATS passed"
+echo ""
+
+echo "╔════════════════════════════════════════════════════════╗"
+echo "║           ALL TESTS PASSED ✅                          ║"
+echo "╚════════════════════════════════════════════════════════╝"
+'''
+
+[tasks."verify:load"]
+description = "Quick load test workflow: smoke test + check data"
+run = '''
+echo "=== LOAD TEST WORKFLOW ==="
+echo ""
+
+# Check if data exists
+if ! psql "$DATABASE_URL" -c "SELECT COUNT(*) FROM segmentations" 2>/dev/null | grep -q "[1-9]"; then
+  echo "⚠️  No test data found in database"
+  echo "   Import data first with: mise run seed:1m"
+  echo "   Or use: mise run test:load:full (includes seeding)"
+  exit 1
+fi
+
+COUNT=$(psql "$DATABASE_URL" -t -c "SELECT COUNT(*) FROM segmentations" 2>/dev/null | xargs)
+echo "✓ Found $COUNT rows in database"
+echo ""
+
+# Run smoke test
+echo "Running smoke test..."
+mise run k6:quick
+echo ""
+
+# Show next steps
+echo "✓ Smoke test complete"
+echo ""
+echo "Next steps:"
+echo "  • Run full load test:  mise run k6:load"
+echo "  • View dashboard:      mise run grafana:k6"
+echo "  • Run all k6 tests:    mise run k6:all"
+'''
+
+[tasks."verify:load:full"]
+description = "Full load test workflow: seed 1M + run all k6 tests"
+run = '''
+echo "=== FULL LOAD TEST WORKFLOW ==="
+echo "This will:"
+echo "  1. Reset database and seed with 1M rows (~7s)"
+echo "  2. Run all k6 tests (load, cache, feature-flag)"
+echo ""
+read -p "Continue? [Y/n] " -n 1 -r
+echo
+if [[ ! $REPLY =~ ^[Yy]$ ]] && [ ! -z "$REPLY" ]; then
+  echo "Aborted"
+  exit 0
+fi
+
+echo ""
+echo "▶ Step 1/2: Seeding database..."
+mise run seed:1m
+echo ""
+
+echo "▶ Step 2/2: Running all k6 tests..."
+mise run k6:all
+
+echo ""
+echo "✓ Full load test workflow complete"
+echo "   Reports: $K6_REPORTS_DIR/1m/"
+echo "   Dashboard: http://localhost:3001/d/k6-dashboard/k6-load-testing"
+'''
+
+[tasks."verify:oats"]
+description = "OATS workflow: stop API → run OATS → restart API"
+run = '''
+echo "=== OATS WORKFLOW ==="
+echo ""
+
+# Check if local API is running
+API_WAS_RUNNING=false
+if lsof -i :8080 >/dev/null 2>&1; then
+  API_WAS_RUNNING=true
+  echo "▶ Stopping local API on port 8080..."
+  pkill -f "go run cmd/api" 2>/dev/null || true
+  pkill -f "memed-api" 2>/dev/null || true
+  sleep 2
+  
+  # Force kill if still running
+  if lsof -i :8080 >/dev/null 2>&1; then
+    fuser -k 8080/tcp 2>/dev/null || true
+    sleep 1
+  fi
+fi
+
+if lsof -i :8080 >/dev/null 2>&1; then
+  echo "❌ Failed to free port 8080. Please stop manually."
+  exit 1
+fi
+
+echo "✓ Port 8080 is free"
+echo ""
+
+# Run OATS
+echo "▶ Running OATS..."
+oats -timeout 180s oats-tests/oats.yaml
+OATS_RESULT=$?
+echo ""
+
+# Restart API if it was running
+if [ "$API_WAS_RUNNING" = true ]; then
+  echo "▶ Restarting local API..."
+  mise run run &
+  sleep 3
+  if curl -s http://localhost:8080/health >/dev/null 2>&1; then
+    echo "✓ API restarted on http://localhost:8080"
+  else
+    echo "⚠️  API may not have started correctly. Check with: mise run run"
+  fi
+fi
+
+echo ""
+if [ $OATS_RESULT -eq 0 ]; then
+  echo "✓ OATS workflow completed successfully"
+else
+  echo "❌ OATS workflow failed"
+  exit 1
+fi
+'''
+
+[tasks."verify:ci"]
+description = "CI workflow: lint + unit tests + quick smoke (no OATS)"
+run = '''
+echo "=== CI TEST WORKFLOW ==="
+echo ""
+
+echo "▶ Step 1/3: Running linter..."
+mise run lint
+if [ $? -ne 0 ]; then
+  echo "❌ Linter failed"
+  exit 1
+fi
+echo "✓ Linter passed"
+echo ""
+
+echo "▶ Step 2/3: Running unit tests..."
+mise run test
+if [ $? -ne 0 ]; then
+  echo "❌ Unit tests failed"
+  exit 1
+fi
+echo "✓ Unit tests passed"
+echo ""
+
+echo "▶ Step 3/3: Running smoke test..."
+mise run k6:quick
+if [ $? -ne 0 ]; then
+  echo "❌ Smoke test failed"
+  exit 1
+fi
+echo "✓ Smoke test passed"
+echo ""
+
+echo "✓ CI workflow completed successfully"
+'''

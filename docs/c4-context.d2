@@ -1,0 +1,57 @@
+# C4 Level 1: Context Diagram
+# Shows the system in scope and its relationships with users and external systems
+
+direction: right
+
+classes: {
+  person: {
+    shape: person
+    style.fill: "#08427B"
+    style.font-color: white
+  }
+  system: {
+    style.fill: "#1168BD"
+    style.font-color: white
+    style.stroke: "#0B4884"
+  }
+  external: {
+    style.fill: "#999999"
+    style.font-color: white
+    style.stroke: "#6B6B6B"
+  }
+}
+
+# Actors
+medico: Médico {
+  class: person
+  tooltip: "Médico que consulta segmentações de usuários"
+}
+
+admin: Administrador {
+  class: person
+  tooltip: "Administra dados de segmentação e importações"
+}
+
+# System in scope
+segmentation: Sistema de Segmentação de Usuários {
+  class: system
+  tooltip: "API de consulta e importação de segmentações de usuários"
+}
+
+# External systems (infrastructure)
+flipt: Flipt {
+  class: external
+  tooltip: "Sistema de feature flags"
+}
+
+observability: Observability Stack {
+  class: external
+  tooltip: "OpenTelemetry, Prometheus e Grafana"
+}
+
+# Relationships
+medico -> segmentation: Consulta segmentações (HTTPS/JSON)
+admin -> segmentation: Gerencia importações (CSV/HTTP)
+
+segmentation -> flipt: Verifica features (gRPC/HTTP)
+segmentation -> observability: Emite telemetria (OTLP/HTTP)

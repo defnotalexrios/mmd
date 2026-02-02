@@ -1,0 +1,10 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    queries: "internal/gateways/pg/queries.sql"
+    schema: "internal/gateways/pg/migrations/"
+    gen:
+      go:
+        package: "pg"
+        out: "internal/gateways/pg"
+        sql_package: "pgx/v5"
